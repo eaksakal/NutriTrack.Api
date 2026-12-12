@@ -64,6 +64,32 @@ public static class AuthEndpoints
             return Results.Ok(response);
         });
 
+        // Betrieb ohne Anmeldung: Ist Auth:AutoLoginEmail gesetzt, bekommt JEDER Aufrufer ein Token
+        // fuer genau dieses Konto. Gedacht fuer eine Instanz, die nur im eigenen Heimnetz erreichbar
+        // ist und nur von einer Person benutzt wird. Fehlt das Konto, wird es ohne Passwort angelegt;
+        // ein bestehendes Konto (mit seinen Mahlzeiten) wird einfach weiterbenutzt. Ohne Eintrag
+        // antwortet der Endpunkt mit 404 - die Oberflaeche zeigt dann wie bisher die Anmeldung.
+        group.MapPost("/auto", async (
+            IConfiguration configuration,
+            UserManager<IdentityUser> userManager,
+            TokenService tokenService) =>
+        {
+            var email = configuration["Auth:AutoLoginEmail"]?.Trim();
+            if (string.IsNullOrEmpty(email))
+                return Results.NotFound();
+
+            var user = await userManager.FindByEmailAsync(email);
+            if (user is null)
+            {
+                user = new IdentityUser { UserName = email, Email = email };
+                var result = await userManager.CreateAsync(user);
+                if (!result.Succeeded)
+                    return Results.Problem(string.Join(" ", result.Errors.Select(e => e.Description)));
+            }
+
+            return Results.Ok(tokenService.GenerateToken(user));
+        });
+
         // Ohne diesen Endpunkt gibt es serverseitig keinen einzigen Handgriff, um ein
         // ausgestelltes Token zu entwerten: Abmelden im Browser loescht nur den localStorage,
         // das Token selbst bliebe bis zum Ablauf gueltig. UpdateSecurityStampAsync dreht den

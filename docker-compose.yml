@@ -117,6 +117,9 @@ services:
       # Eintrag darf die Seite nicht fuer alle oeffnen. Es gibt bewusst nur einen Administrator;
       # Rollen waeren fuer einen Betreiber viel Maschinerie.
       - Admin__Email=${NUTRITRACK_ADMIN_EMAIL:-}
+      # Betrieb ohne Anmeldung: gesetzt heisst, JEDER Besucher ist automatisch dieses Konto.
+      # Nur fuer eine Instanz, die ausschliesslich im eigenen Netz erreichbar ist.
+      - Auth__AutoLoginEmail=${NUTRITRACK_AUTO_LOGIN_EMAIL:-}
       - TZ=Europe/Berlin
       - DOTNET_gcServer=0
     healthcheck:
