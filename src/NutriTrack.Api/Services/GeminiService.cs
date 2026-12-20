@@ -197,7 +197,7 @@ public class GeminiService(
         }
 
         foreach (var message in messages)
-            transcript.AppendLine($"{(message.Role == "assistant" ? "Rueckfrage" : "Nutzer")}: {message.Text}");
+            transcript.AppendLine($"{(message.Role == "assistant" ? "Assistent" : "Nutzer")}: {message.Text}");
 
         var inner = await SendAsync(AiInstructions.SystemInstruction, transcript.ToString(), ResponseSchema, ct);
 
