@@ -93,20 +93,33 @@ public class AiJobProcessor(
         if (job is null)
             return false;
 
+        var revision = job.Revision;
         var provider = providerFactory.Current();
         if (provider.MissingSetting is not null)
         {
-            job.NextAttemptAt = now + NotConfiguredDelay;
-            job.LastError = "KI ist nicht eingerichtet.";
-            job.UpdatedAt = now;
-            await db.SaveChangesAsync(ct);
+            // QueuedAt rueckt mit: die Wartezeit ohne Anbieter ist kein Fehlschlag und darf das
+            // 24-h-Limit nicht aufbrauchen - sonst scheiterte der Auftrag nach dem Einrichten
+            // schon am ersten echten Aussetzer.
+            await db.AiMealJobs
+                .Where(j => j.Id == job.Id && j.Status == AiJobStatus.Pending && j.Revision == revision)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.NextAttemptAt, now + NotConfiguredDelay)
+                    .SetProperty(j => j.QueuedAt, now)
+                    .SetProperty(j => j.LastError, "KI ist nicht eingerichtet.")
+                    .SetProperty(j => j.UpdatedAt, now), ct);
             return true;
         }
 
-        var revision = job.Revision;
-        job.Status = AiJobStatus.Processing;
-        job.UpdatedAt = now;
-        await db.SaveChangesAsync(ct);
+        // Atomar beanspruchen: kam zwischen Lesen und hier eine Nutzeraktion (Feedback, Retry,
+        // Verwerfen), trifft das Update keine Zeile, und der Auftrag bleibt so, wie der Nutzer
+        // ihn hinterlassen hat.
+        var claimed = await db.AiMealJobs
+            .Where(j => j.Id == job.Id && j.Status == AiJobStatus.Pending && j.Revision == revision)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(j => j.Status, AiJobStatus.Processing)
+                .SetProperty(j => j.UpdatedAt, now), ct);
+        if (claimed == 0)
+            return true;
 
         var messages = DeserializeMessages(job.MessagesJson);
         var options = new AiParseOptions(job.CreatedAt.ToLocalTime(), job.Id, Background: true);
@@ -130,32 +143,57 @@ public class AiJobProcessor(
             failure = ex;
         }
 
-        // Frisch laden: waehrend des KI-Aufrufs kann der Nutzer Feedback geschickt, verworfen oder
-        // erneut angestossen haben. Dann ist dieses Ergebnis veraltet und wird verworfen.
-        db.ChangeTracker.Clear();
-        var current = await db.AiMealJobs.FirstOrDefaultAsync(j => j.Id == job.Id, CancellationToken.None);
-        if (current is null || current.Revision != revision)
+        try
         {
-            logger.LogInformation("KI-Auftrag {JobId} wurde waehrend der Auswertung geaendert; Ergebnis verworfen.", job.Id);
-            return true;
+            // Frisch laden: waehrend des KI-Aufrufs kann der Nutzer Feedback geschickt, verworfen
+            // oder erneut angestossen haben. Dann ist dieses Ergebnis veraltet und wird verworfen.
+            // Revision ist zusaetzlich Konkurrenz-Token: kommt die Nutzeraktion erst NACH diesem
+            // Nachladen, scheitert das Speichern unten mit DbUpdateConcurrencyException.
+            db.ChangeTracker.Clear();
+            var current = await db.AiMealJobs.FirstOrDefaultAsync(j => j.Id == job.Id, CancellationToken.None);
+            if (current is null || current.Revision != revision)
+            {
+                logger.LogInformation("KI-Auftrag {JobId} wurde waehrend der Auswertung geaendert; Ergebnis verworfen.", job.Id);
+                return true;
+            }
+
+            now = timeProvider.GetUtcNow().UtcDateTime;
+            current.UpdatedAt = now;
+
+            if (failure is not null)
+                await HandleFailureAsync(current, failure, uhr.ElapsedMilliseconds, now);
+            else if (!string.IsNullOrWhiteSpace(result!.Question))
+            {
+                current.Status = AiJobStatus.NeedsInput;
+                current.Question = result.Question;
+                current.LastError = null;
+                current.MessagesJson = AppendMessage(current.MessagesJson, "assistant", result.Question);
+            }
+            else
+                await WriteEntriesAsync(current, result);
+
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            logger.LogInformation("KI-Auftrag {JobId} wurde beim Speichern geaendert; Ergebnis verworfen.", job.Id);
+        }
+        catch (Exception ex)
+        {
+            // Scheitert das Schreiben (etwa SQLite gesperrt), darf der Auftrag nicht bis zum
+            // naechsten Neustart auf "Processing" haengen: zurueck in die Schlange, mit Backoff.
+            logger.LogError(ex, "KI-Auftrag {JobId}: Ergebnis liess sich nicht speichern.", job.Id);
+            db.ChangeTracker.Clear();
+            var later = timeProvider.GetUtcNow().UtcDateTime + NextDelay(job.Attempts + 1, quota: false);
+            await db.AiMealJobs
+                .Where(j => j.Id == job.Id && j.Revision == revision && j.Status == AiJobStatus.Processing)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.Status, AiJobStatus.Pending)
+                    .SetProperty(j => j.Attempts, j => j.Attempts + 1)
+                    .SetProperty(j => j.NextAttemptAt, later)
+                    .SetProperty(j => j.LastError, "Ergebnis ließ sich nicht speichern."), CancellationToken.None);
         }
 
-        now = timeProvider.GetUtcNow().UtcDateTime;
-        current.UpdatedAt = now;
-
-        if (failure is not null)
-            await HandleFailureAsync(current, failure, uhr.ElapsedMilliseconds, now);
-        else if (!string.IsNullOrWhiteSpace(result!.Question))
-        {
-            current.Status = AiJobStatus.NeedsInput;
-            current.Question = result.Question;
-            current.LastError = null;
-            current.MessagesJson = AppendMessage(current.MessagesJson, "assistant", result.Question);
-        }
-        else
-            await WriteEntriesAsync(current, result);
-
-        await db.SaveChangesAsync(CancellationToken.None);
         return true;
     }
 
@@ -258,7 +296,9 @@ public class AiJobProcessor(
                 return source;
         }
 
-        var candidate = item.Candidates.FirstOrDefault();
+        // Ein Treffer ohne Namen taugt nicht fuer den globalen Katalog (der POST lehnt leere Namen
+        // ab); dann gilt die Schaetzung unter dem Namen des Modells.
+        var candidate = item.Candidates.FirstOrDefault(c => !string.IsNullOrWhiteSpace(c.Name));
         CreateMealEntryRequest request;
         if (candidate is not null)
         {

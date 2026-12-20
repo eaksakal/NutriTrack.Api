@@ -18,6 +18,10 @@ public class AiMealJobConfiguration : IEntityTypeConfiguration<AiMealJob>
         builder.Property(j => j.Question).HasMaxLength(2000);
         builder.Property(j => j.Notice).HasMaxLength(1000);
 
+        // Konkurrenz-Token: Speichert der Worker sein Ergebnis, waehrend der Nutzer schon Feedback
+        // geschickt hat, scheitert das Update statt das Feedback zu ueberschreiben.
+        builder.Property(j => j.Revision).IsConcurrencyToken();
+
         builder.Property(j => j.QueuedAt).HasConversion(SqliteConventions.UtcDateTime);
         builder.Property(j => j.NextAttemptAt).HasConversion(SqliteConventions.UtcDateTime);
         builder.Property(j => j.CreatedAt).HasConversion(SqliteConventions.UtcDateTime);

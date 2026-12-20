@@ -220,6 +220,128 @@ public class AiJobProcessorTests(NutriTrackApiFactory factory) : IClassFixture<N
         Assert.True(job.NextAttemptAt > DateTime.UtcNow);
     }
 
+    private async Task ExecSqlAsync(string sql)
+    {
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.ExecuteSqlRawAsync(sql);
+    }
+
+    [Fact]
+    public async Task Process_WhenJobChangesWhileWriting_DiscardsResult()
+    {
+        // Review-Befund 1: Feedback trifft zwischen dem Nachladen und dem Speichern des Workers
+        // ein. Der Hook speichert es ueber eine eigene Verbindung, genau wie ein echter Request.
+        // Ohne Konkurrenz-Token ueberschriebe der Worker es mit "Done" und seinem Verlauf.
+        factory.GeminiResponder = _ => StubGeminiHandler.Payload(OneItem);
+        var (_, _, userId) = await factory.CreateUserAsync();
+        var jobId = await SeedJobAsync(factory, userId, "ein Broetchen");
+
+        factory.SaveHook.Before = async context =>
+        {
+            var writesDone = context.ChangeTracker.Entries<AiMealJob>()
+                .Any(e => e.State == EntityState.Modified && e.Entity.Status == AiJobStatus.Done);
+            if (!writesDone)
+                return;
+            factory.SaveHook.Before = null;
+            using var scope = factory.Services.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>().AiMealJobs
+                .Where(j => j.Id == jobId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(j => j.Revision, j => j.Revision + 1)
+                    .SetProperty(j => j.Status, AiJobStatus.Pending)
+                    .SetProperty(j => j.MessagesJson, "[{\"role\":\"user\",\"text\":\"Feedback\"}]"));
+        };
+        try
+        {
+            await ProcessAsync(factory);
+        }
+        finally
+        {
+            factory.SaveHook.Before = null;
+        }
+
+        var job = await LoadJobAsync(factory, jobId);
+        Assert.Equal(AiJobStatus.Pending, job!.Status);
+        Assert.Contains("Feedback", job.MessagesJson);
+        Assert.Empty(await EntriesOfAsync(jobId));
+    }
+
+    [Fact]
+    public async Task Process_WhenWritingFails_RequeuesInsteadOfHanging()
+    {
+        // Review-Befund 3: scheitert das Schreiben (etwa SQLite gesperrt), darf der Auftrag nicht
+        // bis zum naechsten Neustart auf "Processing" stehen bleiben.
+        factory.GeminiResponder = _ => StubGeminiHandler.Payload(OneItem);
+        var (_, _, userId) = await factory.CreateUserAsync();
+        var jobId = await SeedJobAsync(factory, userId, "ein Broetchen");
+        await ExecSqlAsync("CREATE TRIGGER boom BEFORE INSERT ON MealEntries BEGIN SELECT RAISE(ABORT, 'boom'); END;");
+        try
+        {
+            await ProcessAsync(factory);
+        }
+        finally
+        {
+            await ExecSqlAsync("DROP TRIGGER boom;");
+        }
+
+        var job = await LoadJobAsync(factory, jobId);
+        Assert.Equal(AiJobStatus.Pending, job!.Status);
+        Assert.Equal(1, job.Attempts);
+        Assert.True(job.NextAttemptAt > DateTime.UtcNow);
+    }
+
+    [Fact]
+    public async Task Process_WithoutProvider_DoesNotEatIntoTwentyFourHours()
+    {
+        // Review-Befund 2: Wartezeit ohne eingerichteten Anbieter zaehlt nicht zum 24-h-Limit.
+        using var withoutKey = new NoGeminiKeyFactory();
+        await withoutKey.ResetDatabaseAsync();
+        var (_, _, userId) = await withoutKey.CreateUserAsync();
+        var jobId = await SeedJobAsync(withoutKey, userId, "ein Apfel",
+            tweak: j => j.QueuedAt = DateTime.UtcNow.AddHours(-30));
+
+        await ProcessAsync(withoutKey);
+
+        var job = await LoadJobAsync(withoutKey, jobId);
+        Assert.True(job!.QueuedAt > DateTime.UtcNow.AddMinutes(-1));
+    }
+
+    [Fact]
+    public async Task Process_SkipsNamelessCandidate_UsesLabel()
+    {
+        // Review-Befund 4: ein Treffer mit leerem Produktnamen darf keinen namenlosen FoodItem
+        // im globalen Katalog anlegen.
+        factory.OpenFoodFactsResponder = request => request.RequestUri!.ToString().Contains("search")
+            ? new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                { "count": 1, "products": [ { "code": "3333333333333", "product_name": "  ",
+                  "nutriments": { "energy-kcal_100g": 400 } } ] }
+                """, System.Text.Encoding.UTF8, "application/json")
+            }
+            : null;
+        factory.GeminiResponder = _ => StubGeminiHandler.Payload("""
+        { "items": [ { "searchTerm": "Riegel X", "label": "Riegel X", "quantityInGrams": 40,
+          "mealType": "Snack", "productKind": "branded",
+          "estimate": { "calories": 450, "protein": 20, "carbohydrates": 40, "fat": 18 } } ] }
+        """);
+        var (_, _, userId) = await factory.CreateUserAsync();
+        var jobId = await SeedJobAsync(factory, userId, "Riegel X");
+        try
+        {
+            await ProcessAsync(factory);
+        }
+        finally
+        {
+            factory.OpenFoodFactsResponder = null;
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var entry = await db.MealEntries.Include(e => e.FoodItem).SingleAsync(e => e.AiJobId == jobId);
+        Assert.Equal("Riegel X", entry.FoodItem.Name);
+    }
+
     [Theory]
     [InlineData(1, false, 1)]
     [InlineData(2, false, 5)]

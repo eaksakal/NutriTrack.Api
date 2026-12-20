@@ -11,7 +11,7 @@ using NutriTrack.Infrastructure.Data;
 namespace NutriTrack.Infrastructure.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261220123905_AiMealJobs")]
+    [Migration("20261220125509_AiMealJobs")]
     partial class AiMealJobs
     {
         /// <inheritdoc />
@@ -299,6 +299,7 @@ namespace NutriTrack.Infrastructure.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<int>("Revision")
+                        .IsConcurrencyToken()
                         .HasColumnType("INTEGER");
 
                     b.Property<string>("Status")

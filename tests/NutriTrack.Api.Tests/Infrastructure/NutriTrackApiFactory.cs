@@ -59,6 +59,9 @@ public class NutriTrackApiFactory : WebApplicationFactory<AuthResponse>, IAsyncL
     public Func<HttpRequestMessage, HttpResponseMessage> OllamaResponder { get; set; } =
         _ => StubOpenRouterHandler.Payload("""{"items":[]}""");
 
+    /// <summary>Eingriff vor jedem SaveChanges (siehe BeforeSaveHook).</summary>
+    public BeforeSaveHook SaveHook { get; } = new();
+
     /// <summary>Null bedeutet: normales Stub-Verhalten. Gesetzt: diese Antwort fuer jede Anfrage.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage?>? OpenFoodFactsResponder { get; set; }
 
@@ -84,7 +87,7 @@ public class NutriTrackApiFactory : WebApplicationFactory<AuthResponse>, IAsyncL
         builder.ConfigureTestServices(services =>
         {
             RemoveDbContextRegistrations(services);
-            services.AddDbContext<AppDbContext>(options => options.UseSqlite(ConnectionString));
+            services.AddDbContext<AppDbContext>(options => options.UseSqlite(ConnectionString).AddInterceptors(SaveHook));
 
             // Erneutes AddHttpClient fuer denselben typisierten Client haengt nur eine weitere
             // Konfiguration an denselben Namen an; der zuletzt gesetzte Primary-Handler gewinnt.
