@@ -184,7 +184,7 @@ nur einen Weg gibt. Die Prüfung findet auf der Startseite statt.
   bezieht sich die KI beim Feedback auf ihr eigenes Ergebnis.
 - **Bezugsdatum:** Relative Angaben („gestern“, „heute Morgen“) beziehen sich auf den Eingabezeitpunkt
   (`CreatedAt`) und nicht auf den Verarbeitungszeitpunkt. Der Prompt bekommt dieses Datum mit.
-- Der alte Endpunkt `POST /api/ai/parse-meal` wird entfernt.
+- `POST /api/ai/parse-meal` bleibt bestehen (Umsetzung): Die Oberfläche nutzt ihn nicht mehr, aber rund 40 Tests sichern `AiMealAssistant` über ihn ab.
 
 ## Dem Umsetzer überlassen
 
@@ -192,3 +192,9 @@ nur einen Weg gibt. Die Prüfung findet auf der Startseite statt.
 - Genaues Polling- und Signal-Muster im Worker.
 - Styling der Karten im bestehenden Dashboard-Stil.
 - Aufräumen alter, vollständig erledigter Aufträge (z. B. nach 30 Tagen).
+
+## Nachtrag aus der Umsetzung
+
+- Der Block „KI-Eingaben“ steht über den Tageskarten und ist in der Tages-, Wochen- und Monatsansicht sichtbar.
+- „Passt“ löst die Einträge vom Auftrag (`AiJobId = null`) und löscht den Auftrag. Danach sind sie gewöhnliche Einträge.
+- Ohne eingerichteten Anbieter wartet der Auftrag in 5-Minuten-Schritten. Das zählt nicht als Fehlschlag, und das 24-h-Limit greift dabei nicht.
