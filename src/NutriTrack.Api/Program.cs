@@ -366,6 +366,7 @@ app.MapFoodEndpoints();
 app.MapMealEndpoints();
 app.MapGoalsEndpoints();
 app.MapAiEndpoints();
+app.MapAiJobEndpoints();
 app.MapAdminEndpoints();
 
 // Ohne Kontaktadresse laeuft NutriTrack weiter, aber OpenFoodFacts darf uns dann jederzeit als
