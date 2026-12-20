@@ -117,6 +117,9 @@ public class AiJobEndpointTests(NutriTrackApiFactory factory) : IClassFixture<Nu
         var entry = Assert.Single(summary.GetProperty("entries").EnumerateArray());
         Assert.Equal(350m, entry.GetProperty("quantityInGrams").GetDecimal());
         Assert.Contains("Erfasst:", requests[1]);
+        // Die Zusammenfassung ist keine Rueckfrage - so beschriftet verwirrte sie das Modell.
+        Assert.Contains("Assistent: Erfasst:", requests[1]);
+        Assert.DoesNotContain("Rueckfrage: Erfasst:", requests[1]);
         Assert.Contains("grosse Portion", requests[1]);
 
         var job = Assert.Single((await JobsAsync(client)).EnumerateArray());
