@@ -95,6 +95,11 @@ if (string.IsNullOrWhiteSpace(jwtIssuer) || string.IsNullOrWhiteSpace(jwtAudienc
 builder.Services.AddOpenApi();
 builder.Services.AddScoped<TokenService>();
 builder.Services.AddScoped<AiMealAssistant>();
+builder.Services.AddScoped<AiJobProcessor>();
+builder.Services.AddSingleton<AiJobSignal>();
+// Der Worker ist abschaltbar, damit die Tests Auftraege selbst und deterministisch verarbeiten.
+if (builder.Configuration.GetValue("AiJobs:WorkerEnabled", true))
+    builder.Services.AddHostedService<AiJobWorker>();
 builder.Services.AddScoped<AiFailureRecorder>();
 builder.Services.AddScoped<AiProviderFactory>();
 builder.Services.AddSingleton(TimeProvider.System);

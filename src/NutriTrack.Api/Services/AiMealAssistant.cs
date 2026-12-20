@@ -40,15 +40,29 @@ public class AiMealAssistant(
     private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(30);
 
     public async Task<ParseMealResponse> ParseAsync(
-        IReadOnlyList<ChatMessage> messages, string userId, CancellationToken ct)
+        IReadOnlyList<ChatMessage> messages, string userId, CancellationToken ct, AiParseOptions? options = null)
     {
-        var history = await LoadHistoryAsync(userId, ct);
+        var history = await LoadHistoryAsync(userId, options, ct);
+        var historyText = history.Text;
+
+        if (options is { Background: true })
+        {
+            // Im Hintergrund wartet niemand auf eine Rueckfrage. Der Hinweis reist im Verlaufsblock
+            // mit, weil das die eine Stelle ist, die jeder Anbieter schon in den Prompt setzt.
+            // Die Eingabezeit gehoert dazu: "heute Morgen" meint den Tag der Eingabe, nicht den
+            // der Verarbeitung, die nach einem Ausfall Stunden spaeter laufen kann.
+            var hinweis =
+                $"Hinweis: Diese Eingabe wurde am {options.ReferenceLocalTime:yyyy-MM-dd} um {options.ReferenceLocalTime:HH\\:mm} " +
+                "gemacht und wird im Hintergrund ausgewertet; niemand kann eine Rueckfrage sofort beantworten. " +
+                "Stelle nur dann eine Rueckfrage, wenn voellig unklar ist, WAS gegessen wurde - sonst schaetze.";
+            historyText = string.IsNullOrWhiteSpace(historyText) ? hinweis : historyText.TrimEnd() + "\n\n" + hinweis;
+        }
 
         // Die Kette aus eingestelltem Anbieter und Rueckfaellen. Den zweiten Anlauf bei
         // Schemabruch macht sie selbst, je Glied (Begruendung in AiProviderChain.CallAsync).
         var provider = providerFactory.Current();
 
-        var parsed = await provider.ParseAsync(messages, history.Text, ct);
+        var parsed = await provider.ParseAsync(messages, historyText, ct);
 
         if (!string.IsNullOrWhiteSpace(parsed.Question))
             return new ParseMealResponse { Question = parsed.Question };
@@ -324,11 +338,13 @@ public class AiMealAssistant(
     /// Die juengsten Eintraege der letzten <see cref="MealHistoryContext.Days"/> Tage. Absteigend,
     /// weil der Deckel dann die aeltesten abschneidet - auf die bezieht sich am seltensten jemand.
     /// </summary>
-    private async Task<MealHistoryContext> LoadHistoryAsync(string userId, CancellationToken ct)
+    private async Task<MealHistoryContext> LoadHistoryAsync(string userId, AiParseOptions? options, CancellationToken ct)
     {
         // DateTime.Now und nicht UtcNow: Date und Time der Eintraege sind lokale Angaben (siehe
-        // den repeat-Endpunkt), und "gestern" muss dieselbe Grenze meinen wie dort.
-        var heute = DateOnly.FromDateTime(DateTime.Now);
+        // den repeat-Endpunkt), und "gestern" muss dieselbe Grenze meinen wie dort. Im
+        // Hintergrund gilt der Zeitpunkt der Eingabe als "jetzt".
+        var heute = DateOnly.FromDateTime(options?.ReferenceLocalTime ?? DateTime.Now);
+        var ausgeschlossen = options?.ExcludeJobId;
         var seit = heute.AddDays(-(MealHistoryContext.Days - 1));
 
         List<MealEntry> entries;
@@ -340,6 +356,9 @@ public class AiMealAssistant(
                 // ohne "<= heute" wuerde ein vorgetragener Eintrag per OrderByDescending ganz oben
                 // stehen und einem echten juengeren Eintrag den Platz unter dem 40er-Deckel nehmen.
                 .Where(entry => entry.UserId == userId && entry.Date >= seit && entry.Date <= heute)
+                // Die Eintraege des eigenen Auftrags sind das Ergebnis, das gerade korrigiert
+                // wird - als "Verlauf" verleiteten sie das Modell, sich auf sich selbst zu beziehen.
+                .Where(entry => ausgeschlossen == null || entry.AiJobId != ausgeschlossen)
                 .OrderByDescending(entry => entry.Date)
                 .ThenByDescending(entry => entry.Time)
                 .Take(MealHistoryContext.MaxEntries)
@@ -365,3 +384,12 @@ public class AiMealAssistant(
         return MealHistoryContext.Build(entries, heute);
     }
 }
+
+/// <summary>
+/// Abweichungen fuer die Auswertung im Hintergrund (AiJobProcessor). Ohne Optionen verhaelt sich
+/// der Assistent wie beim synchronen /parse-meal.
+/// </summary>
+/// <param name="ReferenceLocalTime">Lokaler Zeitpunkt der Eingabe - Bezug fuer "heute"/"gestern".</param>
+/// <param name="ExcludeJobId">Eintraege dieses Auftrags gehoeren nicht in den Verlauf.</param>
+/// <param name="Background">Hinweis an das Modell: lieber schaetzen als nachfragen.</param>
+public sealed record AiParseOptions(DateTime ReferenceLocalTime, Guid? ExcludeJobId, bool Background);

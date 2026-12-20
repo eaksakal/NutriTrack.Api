@@ -10,6 +10,10 @@ public class MealEntryResponse
     public DateOnly Date { get; set; }
     public TimeOnly Time { get; set; }
 
+    /// <summary>Von der KI im Hintergrund angelegt und noch nicht bestaetigt.</summary>
+    public bool NeedsReview { get; set; }
+    public Guid? AiJobId { get; set; }
+
     // Calculated based on quantity
     public decimal Calories { get; set; }
     public decimal Protein { get; set; }

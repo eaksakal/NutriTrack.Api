@@ -77,6 +77,9 @@ public class NutriTrackApiFactory : WebApplicationFactory<AuthResponse>, IAsyncL
         builder.UseSetting("Gemini:Model", "gemini-3.6-flash");
         builder.UseSetting("OpenRouter:ApiKey", "test-openrouter-key");
         builder.UseSetting("Ollama:BaseUrl", "http://ollama.test:11434");
+        // Kein Hintergrund-Worker im Test: er griffe sich Auftraege, bevor der Test sie selbst
+        // ueber AiJobProcessor.ProcessNextAsync verarbeitet, und machte die Laeufe zufaellig.
+        builder.UseSetting("AiJobs:WorkerEnabled", "false");
 
         builder.ConfigureTestServices(services =>
         {
