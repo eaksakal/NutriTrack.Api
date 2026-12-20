@@ -13,6 +13,13 @@ public class MealEntry
     public TimeOnly Time { get; set; }
 
     public DateTime CreatedAt { get; set; }
+
+    /// <summary>Der KI-Auftrag, aus dem der Eintrag stammt, solange er noch nicht bestaetigt ist.</summary>
+    public Guid? AiJobId { get; set; }
+
+    /// <summary>Von der KI im Hintergrund angelegt und vom Nutzer noch nicht geprueft. Zaehlt
+    /// trotzdem voll in die Summen (Entscheidung des Nutzers, Spec 2026-12-20).</summary>
+    public bool NeedsReview { get; set; }
 }
 
 public enum MealType

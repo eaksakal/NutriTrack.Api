@@ -29,5 +29,12 @@ public class MealEntryConfiguration : IEntityTypeConfiguration<MealEntry>
             .HasForeignKey(m => m.FoodItemId);
 
         builder.HasIndex(m => new { m.UserId, m.Date });
+
+        // SetNull statt Cascade: ein geloeschter Auftrag darf keine Eintraege mitreissen, die der
+        // Endpunkt nicht ausdruecklich loescht.
+        builder.HasOne<AiMealJob>()
+            .WithMany()
+            .HasForeignKey(m => m.AiJobId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }
