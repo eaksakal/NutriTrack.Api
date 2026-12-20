@@ -13,6 +13,7 @@ public class AppDbContext : IdentityDbContext
     public DbSet<UserGoal> UserGoals => Set<UserGoal>();
     public DbSet<AiSettings> AiSettings => Set<AiSettings>();
     public DbSet<AiFailure> AiFailures => Set<AiFailure>();
+    public DbSet<AiMealJob> AiMealJobs => Set<AiMealJob>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

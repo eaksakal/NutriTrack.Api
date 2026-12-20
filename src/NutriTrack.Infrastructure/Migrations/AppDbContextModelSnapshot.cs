@@ -253,6 +253,77 @@ namespace NutriTrack.Infrastructure.Migrations
                     b.ToTable("AiFailures");
                 });
 
+            modelBuilder.Entity("NutriTrack.Domain.Entities.AiMealJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MessagesJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notice")
+                        .HasMaxLength(1000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("OriginalText")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Question")
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("QueuedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<TimeOnly>("Time")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(450)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Status", "NextAttemptAt");
+
+                    b.HasIndex("UserId", "Status");
+
+                    b.ToTable("AiMealJobs");
+                });
+
             modelBuilder.Entity("NutriTrack.Domain.Entities.AiSettings", b =>
                 {
                     b.Property<int>("Id")
@@ -375,6 +446,9 @@ namespace NutriTrack.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("AiJobId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
@@ -389,6 +463,9 @@ namespace NutriTrack.Infrastructure.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("NeedsReview")
+                        .HasColumnType("INTEGER");
+
                     b.Property<decimal>("QuantityInGrams")
                         .HasColumnType("TEXT");
 
@@ -401,6 +478,8 @@ namespace NutriTrack.Infrastructure.Migrations
                         .HasColumnType("TEXT");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AiJobId");
 
                     b.HasIndex("FoodItemId");
 
@@ -499,6 +578,11 @@ namespace NutriTrack.Infrastructure.Migrations
 
             modelBuilder.Entity("NutriTrack.Domain.Entities.MealEntry", b =>
                 {
+                    b.HasOne("NutriTrack.Domain.Entities.AiMealJob", null)
+                        .WithMany()
+                        .HasForeignKey("AiJobId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("NutriTrack.Domain.Entities.FoodItem", "FoodItem")
                         .WithMany("MealEntries")
                         .HasForeignKey("FoodItemId")
